@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sextant</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><text y=%2213%22 font-size=%2214%22>&#x1F4E1;</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="crt">
+  <div class="scanlines"></div>
+  <div class="term">
+    <div class="titlebar">
+      <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+      <span class="title">sextant@desk — research terminal</span>
+      <span class="theme-toggle" id="themeToggle" title="toggle phosphor color">◐</span>
+    </div>
+    <div class="output" id="output"></div>
+    <div class="inputline">
+      <span class="prompt" id="promptLabel">sextant&gt;</span>
+      <input id="cmdline" autocomplete="off" spellcheck="false" autofocus />
+      <span class="cursor" id="cursor">&#9608;</span>
+    </div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
