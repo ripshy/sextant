@@ -26,6 +26,8 @@ deduplicated watch list, and what would change the call.
 
 > Informational tooling only — not investment advice. It never tells you to buy or sell.
 
+![Sextant web app — live desk run](docs/screenshot.png)
+
 ---
 
 ## Quick start
