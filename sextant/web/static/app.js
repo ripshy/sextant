@@ -4,6 +4,8 @@ const promptLabel = document.getElementById("promptLabel");
 const themeToggle = document.getElementById("themeToggle");
 
 let busy = false;
+let currentList = [];   // last fetched/filtered reports list, newest-first
+let currentIndex = -1;  // position of the currently-open report within currentList
 
 // ---- rendering helpers -----------------------------------------------------
 
@@ -144,6 +146,7 @@ function handleMessage(msg) {
     case "report":
       appendHTML(renderMarkdown(msg.content), "report");
       appendLine(`saved -> ${msg.path}`, "dim");
+      refreshCurrentList(msg.path);
       break;
     case "error":
       appendLine(`error: ${msg.text}`, "err");
@@ -170,12 +173,21 @@ async function fetchReports() {
   return res.json();
 }
 
+async function refreshCurrentList(path) {
+  currentList = await fetchReports();
+  const name = path.split(/[\\/]/).pop();
+  const idx = currentList.findIndex((r) => r.name === name);
+  if (idx !== -1) currentIndex = idx;
+}
+
 async function showReports(filterTicker) {
   let files = await fetchReports();
   if (filterTicker) {
     const f = filterTicker.toUpperCase();
     files = files.filter((r) => (r.ticker || "").toUpperCase() === f);
   }
+  currentList = files;
+  currentIndex = -1;
   if (!files.length) { appendLine("(no saved reports match)", "dim"); return; }
 
   const div = document.createElement("div");
@@ -207,11 +219,14 @@ async function showReports(filterTicker) {
   output.scrollTop = output.scrollHeight;
 }
 
-async function openReport(name) {
-  appendLine(`open ${name}`, "cmd");
+async function openReport(name, { silent } = {}) {
+  if (!silent) appendLine(`open ${name}`, "cmd");
   const res = await fetch(`/api/reports/${encodeURIComponent(name)}`);
   if (!res.ok) { appendLine("not found", "err"); return; }
   appendHTML(renderMarkdown(await res.text()), "report");
+  if (!currentList.length) currentList = await fetchReports();
+  const idx = currentList.findIndex((r) => r.name === name);
+  if (idx !== -1) currentIndex = idx;
 }
 
 async function openByTickerOrName(arg) {
@@ -220,6 +235,87 @@ async function openByTickerOrName(arg) {
   const match = files.find((r) => (r.ticker || "").toUpperCase() === arg.toUpperCase());
   if (!match) { appendLine(`no saved report found for ${arg.toUpperCase()}`, "err"); return; }
   return openReport(match.name);
+}
+
+// ---- quick history toggle (next/prev, arrow keys) ----------------------------
+
+async function stepReport(delta) {
+  if (!currentList.length) currentList = await fetchReports();
+  if (!currentList.length) { appendLine("(no saved reports yet)", "dim"); return; }
+  if (currentIndex === -1) currentIndex = 0;
+  const newIndex = currentIndex + delta;
+  if (newIndex < 0 || newIndex >= currentList.length) {
+    appendLine("(no more saved reports in that direction)", "dim");
+    return;
+  }
+  currentIndex = newIndex;
+  const r = currentList[currentIndex];
+  appendLine(`[${currentIndex + 1}/${currentList.length}] ${r.name}`, "dim");
+  await openReport(r.name, { silent: true });
+}
+
+// ---- compare: side-by-side history for one ticker + AI trend read ------------
+
+function shortDate(d) {
+  if (!d) return "—";
+  const m = d.match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/);
+  return m ? `${m[2]}-${m[3]} ${m[4]}` : d;
+}
+
+function compareCell(a) {
+  if (!a) return padRight("—", 12);
+  const v = (a.verdict || "").toUpperCase().slice(0, 4);
+  return padRight(`${a.emoji || ""} ${v} ${a.conviction ?? "?"}`, 12);
+}
+
+async function compareTicker(ticker, n) {
+  appendLine(`compare ${ticker.toUpperCase()}`, "cmd");
+  const res = await fetch(`/api/compare/${encodeURIComponent(ticker)}?n=${n || 5}`);
+  if (!res.ok) { appendLine("compare failed", "err"); return; }
+  const data = await res.json();
+  const runs = data.runs || [];
+  if (runs.length < 2) {
+    appendLine(`(need at least 2 saved runs for ${ticker.toUpperCase()} to compare — found ${runs.length})`, "dim");
+    return;
+  }
+
+  const labelW = 14;
+  const div = document.createElement("div");
+  div.className = "reports-list";
+
+  const header = document.createElement("div");
+  header.className = "line dim";
+  header.textContent = padRight("", labelW) + runs.map((r) => padRight(shortDate(r.date), 12)).join("");
+  div.appendChild(header);
+
+  const leadRow = document.createElement("div");
+  leadRow.className = "line";
+  leadRow.innerHTML =
+    escapeHtml(padRight("LEAD", labelW)) +
+    runs.map((r) => `<span class="${verdictClass(r.verdict)}">${escapeHtml(compareCell(r))}</span>`).join("");
+  div.appendChild(leadRow);
+
+  ["Fundamentals", "Technicals", "Sentiment", "Macro", "Risk", "Quant"].forEach((name) => {
+    const row = document.createElement("div");
+    row.className = "line";
+    row.innerHTML =
+      escapeHtml(padRight(name, labelW)) +
+      runs
+        .map((r) => {
+          const a = (r.analysts || {})[name];
+          return `<span class="${a ? verdictClass(a.verdict) : "dim"}">${escapeHtml(compareCell(a))}</span>`;
+        })
+        .join("");
+    div.appendChild(row);
+  });
+
+  output.appendChild(div);
+  if (data.trend) {
+    appendHTML(`<div class="trend">${escapeHtml(data.trend)}</div>`);
+  } else if (data.trend_error) {
+    appendLine(`(trend synthesis unavailable: ${data.trend_error})`, "err");
+  }
+  output.scrollTop = output.scrollHeight;
 }
 
 // ---- help / boot --------------------------------------------------------------
@@ -233,6 +329,8 @@ function printHelp() {
     "  <TICKER> --lead-model ...           override just the lead synthesis model",
     "  reports [TICKER]                     list saved reports (optionally filtered to one ticker)",
     "  open <ticker|filename>                view a saved report — ticker opens the latest one",
+    "  next / n, prev / p                   step through the current reports list (or →/← with an empty prompt)",
+    "  compare <TICKER> [n]                 side-by-side history for a ticker (default last 5) + an AI trend read",
     "  clear                                 clear the screen",
     "  help                                  show this again",
   ].forEach((l) => appendLine(l, "dim"));
@@ -248,6 +346,11 @@ function printBanner() {
 // ---- wiring --------------------------------------------------------------------
 
 input.addEventListener("keydown", (e) => {
+  if (!input.value && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+    e.preventDefault();
+    stepReport(e.key === "ArrowRight" ? 1 : -1);
+    return;
+  }
   if (e.key !== "Enter") return;
   const raw = input.value;
   if (!raw.trim()) return;
@@ -261,6 +364,13 @@ input.addEventListener("keydown", (e) => {
   if (head === "clear") { output.innerHTML = ""; return; }
   if (head === "reports") return showReports(tokens[1]);
   if (head === "open") return tokens[1] ? openByTickerOrName(tokens[1]) : appendLine("usage: open <ticker|filename>", "dim");
+  if (head === "next" || head === "n") return stepReport(1);
+  if (head === "prev" || head === "p") return stepReport(-1);
+  if (head === "compare") {
+    return tokens[1]
+      ? compareTicker(tokens[1], tokens[2] ? parseInt(tokens[2], 10) : 5)
+      : appendLine("usage: compare <ticker> [n]", "dim");
+  }
 
   runTicker(parseRunCommand(raw.trim()));
 });

@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..config import get_client, get_settings
 from ..desk import run_desk
+from ..trend import synthesize_trend
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -41,6 +42,10 @@ _TICKER_RE = re.compile(r"^#\s+(\S+)\s+—")
 _DATE_RE = re.compile(r"^\*Sextant research desk · (.+?)\*$")
 _VERDICT_RE = re.compile(r"^##\s+(\S+)\s+(BULLISH|NEUTRAL|BEARISH)\s+—\s+conviction\s+(\d+)/5", re.IGNORECASE)
 _MODEL_RE = re.compile(r"^\*model: (.+?)\*$")
+_ANALYST_RE = re.compile(
+    r"^###\s+(\S+)\s+([A-Za-z]+)\s+—\s+(BULLISH|NEUTRAL|BEARISH)\s+\(conviction\s+(\d+)/5\)$",
+    re.IGNORECASE,
+)
 
 
 def _parse_report_header(text: str) -> dict:
@@ -59,6 +64,19 @@ def _parse_report_header(text: str) -> dict:
         "ticker": ticker, "date": date, "model": model,
         "verdict": verdict, "emoji": emoji, "conviction": conviction,
     }
+
+
+def _parse_full_report(text: str) -> dict:
+    """Header fields plus every per-analyst verdict line (### EMOJI Name — VERDICT (conviction N/5))."""
+    header = _parse_report_header(text[:2000])
+    analysts: dict[str, dict] = {}
+    for line in text.splitlines():
+        m = _ANALYST_RE.match(line.strip())
+        if m:
+            emoji, name, verdict, conviction = m.groups()
+            analysts[name] = {"emoji": emoji, "verdict": verdict.lower(), "conviction": int(conviction)}
+    header["analysts"] = analysts
+    return header
 
 
 @app.get("/")
@@ -85,6 +103,31 @@ def get_report(name: str):
     if not path.is_file():
         return JSONResponse({"error": "not found"}, status_code=404)
     return PlainTextResponse(path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/compare/{ticker}")
+def compare_ticker(ticker: str, n: int = 5):
+    REPORTS_DIR.mkdir(exist_ok=True)
+    files = sorted(REPORTS_DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)  # oldest first
+    matches: list[dict] = []
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        header = _parse_report_header(text[:2000])
+        if (header.get("ticker") or "").upper() == ticker.upper():
+            full = _parse_full_report(text)
+            full["name"] = f.name
+            matches.append(full)
+    matches = matches[-max(n, 2):]
+
+    if len(matches) < 2:
+        return {"ticker": ticker.upper(), "runs": matches, "trend": None}
+
+    settings = get_settings()
+    try:
+        trend_text = synthesize_trend(get_client(), settings.model, ticker.upper(), matches)
+    except Exception as exc:  # noqa: BLE001 — the table is still useful even if the trend call fails
+        return {"ticker": ticker.upper(), "runs": matches, "trend": None, "trend_error": str(exc)}
+    return {"ticker": ticker.upper(), "runs": matches, "trend": trend_text}
 
 
 @app.websocket("/ws/run")

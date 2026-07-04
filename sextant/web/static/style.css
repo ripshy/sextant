@@ -127,6 +127,15 @@ html, body {
 .report strong { color: var(--fg); font-weight: 700; }
 .report hr { border: none; border-top: 1px dashed var(--border); margin: 10px 0; }
 
+.trend {
+  margin: 8px 0 14px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--border);
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.trend::before { content: "trend \00bb  "; color: var(--fg-dim); }
+
 .err { color: var(--bad); text-shadow: 0 0 6px rgba(255,92,92,0.5); }
 .ok-text { color: var(--ok); }
 
